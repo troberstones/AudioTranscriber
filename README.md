@@ -59,7 +59,8 @@ HF_TOKEN=hf_your_token_here
 run.bat         # Windows
 ```
 
-Select an audio or video file, configure options, and click **Transcribe**.
+Select an audio or video file, configure options, and click **Transcribe**. Untick
+**Identify speakers** to transcribe only — that mode needs no HuggingFace token.
 
 ### CLI (batch)
 
@@ -104,7 +105,8 @@ no `speakers` key in the JSON:
 ./run_server.sh    # macOS — serves on http://localhost:7860
 ```
 
-Record in the browser, or drop in an audio or video file.
+Record in the browser, or drop in an audio or video file. Untick **Identify speakers**
+to transcribe only, which also lifts the `hf_token` requirement in `config.yaml`.
 
 ## Output
 

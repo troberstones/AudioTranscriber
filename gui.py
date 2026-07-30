@@ -60,6 +60,7 @@ class WisperXApp:
         self.backend       = tk.StringVar(value="mlx" if MLX_AVAILABLE else "faster-whisper")
         self.model         = tk.StringVar(value="large-v2")
         self.language      = tk.StringVar(value="Auto")
+        self.identify_speakers = tk.BooleanVar(value=True)
         self.auto_speakers = tk.BooleanVar(value=True)
         self.num_speakers  = tk.IntVar(value=2)
         self.min_speakers  = tk.IntVar(value=2)
@@ -142,7 +143,22 @@ class WisperXApp:
         spk_lf = ttk.LabelFrame(main, text="Speakers", padding=6)
         spk_lf.pack(fill=tk.X, **pad)
 
-        mode_row = ttk.Frame(spk_lf)
+        ttk.Checkbutton(
+            spk_lf, text="Identify speakers (diarization)",
+            variable=self.identify_speakers,
+            command=self._toggle_diarize,
+        ).pack(anchor="w")
+        ttk.Label(
+            spk_lf,
+            text="Uncheck to transcribe only — much faster, no HuggingFace token needed.",
+            foreground="gray",
+        ).pack(anchor="w", pady=(0, 4))
+
+        # Everything below is diarization-only, hidden wholesale when it is off.
+        self.spk_options = ttk.Frame(spk_lf)
+        self.spk_options.pack(fill=tk.X)
+
+        mode_row = ttk.Frame(self.spk_options)
         mode_row.pack(fill=tk.X)
         ttk.Radiobutton(
             mode_row, text="Auto-detect",
@@ -155,7 +171,7 @@ class WisperXApp:
             command=self._toggle_speaker_mode
         ).pack(side=tk.LEFT, padx=(16, 0))
 
-        self.auto_spk_frame = ttk.Frame(spk_lf)
+        self.auto_spk_frame = ttk.Frame(self.spk_options)
         self.auto_spk_frame.pack(fill=tk.X, pady=(4, 0))
         ttk.Label(self.auto_spk_frame, text="Min:").pack(side=tk.LEFT)
         ttk.Spinbox(
@@ -171,7 +187,7 @@ class WisperXApp:
             self.auto_spk_frame, text="(0 = no hint)", foreground="gray"
         ).pack(side=tk.LEFT, padx=(8, 0))
 
-        self.fixed_spk_frame = ttk.Frame(spk_lf)
+        self.fixed_spk_frame = ttk.Frame(self.spk_options)
         ttk.Label(self.fixed_spk_frame, text="Number of speakers:").pack(side=tk.LEFT)
         ttk.Spinbox(
             self.fixed_spk_frame, from_=1, to=50,
@@ -251,6 +267,12 @@ class WisperXApp:
         current = self.tok_entry.cget("show")
         self.tok_entry.config(show="" if current == "•" else "•")
 
+    def _toggle_diarize(self):
+        if self.identify_speakers.get():
+            self.spk_options.pack(fill=tk.X)
+        else:
+            self.spk_options.pack_forget()
+
     def _toggle_speaker_mode(self):
         if self.auto_speakers.get():
             self.fixed_spk_frame.pack_forget()
@@ -304,13 +326,15 @@ class WisperXApp:
             messagebox.showerror("File Not Found", f"Cannot find:\n{audio}")
             return
 
+        identify_speakers = self.identify_speakers.get()
         token = self.hf_token.get().strip()
-        if not token:
+        if identify_speakers and not token:
             messagebox.showerror(
                 "Missing Token",
-                "A HuggingFace token is required.\n"
+                "A HuggingFace token is required for speaker diarization.\n"
                 "Get one free at huggingface.co/settings/tokens\n\n"
-                "Paste it in the HF Token field or add HF_TOKEN to your .env file."
+                "Paste it in the HF Token field, add HF_TOKEN to your .env file, "
+                "or untick “Identify speakers” to transcribe without it."
             )
             return
 
@@ -327,21 +351,30 @@ class WisperXApp:
 
         output_dir = self.output_dir.get().strip() or str(Path(audio).parent)
 
+        # Speaker counts only mean anything when diarizing.
         speaker_kwargs: dict = {}
-        if not self.auto_speakers.get():
-            speaker_kwargs["num_speakers"] = self.num_speakers.get()
-        else:
-            mn = self.min_speakers.get()
-            mx = self.max_speakers.get()
-            if mn > 0:
-                speaker_kwargs["min_speakers"] = mn
-            if mx > 0:
-                speaker_kwargs["max_speakers"] = mx
+        if identify_speakers:
+            if not self.auto_speakers.get():
+                speaker_kwargs["num_speakers"] = self.num_speakers.get()
+            else:
+                mn = self.min_speakers.get()
+                mx = self.max_speakers.get()
+                if mn > 0:
+                    speaker_kwargs["min_speakers"] = mn
+                if mx > 0:
+                    speaker_kwargs["max_speakers"] = mx
 
         q = self._queue
 
         def on_progress(frac: float, msg: str):
             q.put(("progress", frac, msg))
+
+        # Read every Tk variable here, on the main thread — the worker must not
+        # touch Tk at all, it only ever puts to the queue.
+        backend = self.backend.get()
+        model_size = self.model.get()
+        language = None if self.language.get() == "Auto" else self.language.get()
+        include_json = self.include_json.get()
 
         def worker():
             try:
@@ -349,10 +382,11 @@ class WisperXApp:
                 md_path, json_path, md_text = diarize.run(
                     audio_path=audio,
                     hf_token=token,
-                    backend=self.backend.get(),
-                    model_size=self.model.get(),
-                    language=None if self.language.get() == "Auto" else self.language.get(),
-                    include_json=self.include_json.get(),
+                    backend=backend,
+                    model_size=model_size,
+                    language=language,
+                    identify_speakers=identify_speakers,
+                    include_json=include_json,
                     output_dir=output_dir,
                     on_progress=on_progress,
                     **speaker_kwargs,

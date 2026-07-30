@@ -429,7 +429,13 @@
         </select>
       </div>
 
-      <div class="field">
+      <label class="check-label">
+        <input type="checkbox" id="identify-speakers" checked>
+        Identify speakers <span style="color:var(--muted);font-size:11px">(uncheck to transcribe only — much faster)</span>
+      </label>
+
+      <div id="speaker-fields">
+      <div class="field" style="margin-top:10px">
         <label>Speaker Detection</label>
         <select id="speaker-mode">
           <option value="auto">Auto-detect count</option>
@@ -456,8 +462,9 @@
           <input type="number" id="num-speakers" value="2" min="1" max="50">
         </div>
       </div>
+      </div><!-- /speaker-fields -->
 
-      <label class="check-label">
+      <label class="check-label" style="margin-top:10px">
         <input type="checkbox" id="include-json" checked>
         Export JSON with timestamps
       </label>
@@ -532,6 +539,8 @@
   const minSpeakers     = document.getElementById('min-speakers');
   const maxSpeakers     = document.getElementById('max-speakers');
   const numSpeakers     = document.getElementById('num-speakers');
+  const identifySpeakers = document.getElementById('identify-speakers');
+  const speakerFields    = document.getElementById('speaker-fields');
   const includeJson     = document.getElementById('include-json');
   const generateSummary = document.getElementById('generate-summary');
   const transcribeBtn   = document.getElementById('transcribe-btn');
@@ -574,6 +583,11 @@
     const fixed = speakerMode.value === 'fixed';
     autoFields.style.display  = fixed ? 'none' : '';
     fixedFields.style.display = fixed ? '' : 'none';
+  });
+
+  // Speaker options are meaningless without diarization — hide them wholesale.
+  identifySpeakers.addEventListener('change', () => {
+    speakerFields.style.display = identifySpeakers.checked ? '' : 'none';
   });
 
   // ── Recording ────────────────────────────────────────────────────────────────
@@ -706,14 +720,17 @@
     form.append('model_size', modelSelect.value);
     form.append('language', languageSelect.value);
     form.append('speaker_mode', speakerMode.value);
+    form.append('identify_speakers', identifySpeakers.checked ? 'true' : 'false');
     form.append('include_json', includeJson.checked ? 'true' : 'false');
     form.append('generate_summary', generateSummary.checked ? 'true' : 'false');
 
-    if (speakerMode.value === 'fixed') {
-      form.append('num_speakers', numSpeakers.value);
-    } else {
-      if (parseInt(minSpeakers.value) > 0) form.append('min_speakers', minSpeakers.value);
-      if (parseInt(maxSpeakers.value) > 0) form.append('max_speakers', maxSpeakers.value);
+    if (identifySpeakers.checked) {
+      if (speakerMode.value === 'fixed') {
+        form.append('num_speakers', numSpeakers.value);
+      } else {
+        if (parseInt(minSpeakers.value) > 0) form.append('min_speakers', minSpeakers.value);
+        if (parseInt(maxSpeakers.value) > 0) form.append('max_speakers', maxSpeakers.value);
+      }
     }
 
     let jobId;

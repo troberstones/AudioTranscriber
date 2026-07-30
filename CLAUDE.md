@@ -67,7 +67,7 @@ Outputs are written next to the input file by default, or to the directory speci
 
 ## Key constraints
 
-- `identify_speakers=False` (CLI: `--no-diarize`) skips pipeline steps 3–4. It is the only mode that runs without an `HF_TOKEN`, so the token check in `run()` is conditional on it. `build_markdown()`/`build_json()` take the same flag and drop the speaker summary, speaker headings and `speakers` key accordingly. Only the CLI exposes it — the GUI and web UI always diarize.
+- `identify_speakers=False` (CLI: `--no-diarize`) skips pipeline steps 3–4. It is the only mode that runs without an `HF_TOKEN`, so the token check in `run()` is conditional on it. `build_markdown()`/`build_json()` take the same flag and drop the speaker summary, speaker headings and `speakers` key accordingly. All three front-ends expose it: `--no-diarize` (CLI), the "Identify speakers" checkbox (GUI and web UI). Each hides or ignores its speaker-count controls when it is off, and each makes its own token check conditional on it.
 - **ffmpeg** must be on PATH. It is the only decoder — without it nothing transcribes, video or not. `diarize.load_audio()` checks for it up front and raises an install hint rather than letting the failure surface as a subprocess error.
 - **HF_TOKEN** is required at runtime for pyannote diarization. It's read from `.env` via `python-dotenv`. The `.env` file is gitignored.
 - MLX backend requires macOS + Apple Silicon + `mlx-whisper` installed. faster-whisper works everywhere.

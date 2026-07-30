@@ -49,13 +49,16 @@ async def start_transcribe(
     num_speakers: Optional[int] = Form(None),
     min_speakers: Optional[int] = Form(None),
     max_speakers: Optional[int] = Form(None),
+    identify_speakers: bool = Form(True),
     include_json: bool = Form(True),
     generate_summary: bool = Form(False),
 ):
     config = _load_config()
     hf_token = config.get("hf_token", "").strip()
-    if not hf_token:
-        raise HTTPException(400, "hf_token not set in config.yaml")
+    if identify_speakers and not hf_token:
+        raise HTTPException(
+            400, "hf_token not set in config.yaml — required for speaker diarization"
+        )
 
     job_id = str(uuid.uuid4())
     UPLOADS_DIR.mkdir(exist_ok=True)
@@ -74,14 +77,16 @@ async def start_transcribe(
             _jobs[job_id]["progress"].append({"frac": frac, "msg": msg})
 
         try:
+            # Speaker counts only mean anything when diarizing.
             kwargs: dict = {}
-            if speaker_mode == "fixed" and num_speakers:
-                kwargs["num_speakers"] = num_speakers
-            else:
-                if min_speakers:
-                    kwargs["min_speakers"] = min_speakers
-                if max_speakers:
-                    kwargs["max_speakers"] = max_speakers
+            if identify_speakers:
+                if speaker_mode == "fixed" and num_speakers:
+                    kwargs["num_speakers"] = num_speakers
+                else:
+                    if min_speakers:
+                        kwargs["min_speakers"] = min_speakers
+                    if max_speakers:
+                        kwargs["max_speakers"] = max_speakers
 
             md_path, json_path, md_text = diarize.run(
                 audio_path=str(audio_path),
@@ -89,6 +94,7 @@ async def start_transcribe(
                 model_size=model_size,
                 language=language or None,
                 backend="faster-whisper",
+                identify_speakers=identify_speakers,
                 include_json=include_json,
                 output_dir=str(OUTPUTS_DIR),
                 on_progress=on_progress,
