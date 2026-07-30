@@ -263,7 +263,7 @@ class WisperXApp:
         path = filedialog.askopenfilename(
             title="Select Audio / Video File",
             filetypes=[
-                ("Audio/Video", "*.m4a *.mp3 *.wav *.mp4 *.mov *.aac *.ogg *.flac *.wma"),
+                ("Audio/Video", "*.m4a *.mp3 *.wav *.mp4 *.m4v *.mov *.mkv *.avi *.webm *.aac *.ogg *.flac *.wma"),
                 ("All files", "*.*"),
             ],
         )

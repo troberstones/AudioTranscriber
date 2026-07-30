@@ -6,14 +6,17 @@ Supports two transcription backends:
 """
 
 import gc
+import inspect
 import json
 import platform
+import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
 from collections import defaultdict
 from typing import Callable, Optional
 
+import numpy as np
 import torch
 import whisperx
 from whisperx.diarize import DiarizationPipeline, assign_word_speakers
@@ -62,6 +65,38 @@ def get_device() -> tuple[str, str]:
     return "cpu", "cpu"
 
 
+# Containers that carry a video track. ffmpeg demuxes the audio out of these,
+# but a file with no audio stream at all needs a clearer error than ffmpeg's.
+VIDEO_SUFFIXES = {
+    ".mp4", ".m4v", ".mov", ".mkv", ".avi", ".webm", ".wmv", ".mpg", ".mpeg", ".ts",
+}
+
+
+def load_audio(audio_path: str) -> np.ndarray:
+    """
+    Decode any ffmpeg-readable container — including video files such as .mp4 —
+    to a 16 kHz mono float32 waveform. Every downstream stage reuses this array,
+    so a large video is demuxed exactly once.
+    """
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError(
+            "ffmpeg was not found on PATH. It is required to decode audio, and to "
+            "extract the audio track from video files such as .mp4. Install it with "
+            "`brew install ffmpeg` (macOS), `winget install ffmpeg` (Windows), or "
+            "from https://ffmpeg.org/download.html"
+        )
+    try:
+        return whisperx.load_audio(audio_path)
+    except RuntimeError as exc:
+        name = Path(audio_path).name
+        if Path(audio_path).suffix.lower() in VIDEO_SUFFIXES:
+            raise RuntimeError(
+                f"Could not extract an audio track from {name}. The file may be "
+                f"video-only or corrupt.\n{exc}"
+            ) from exc
+        raise
+
+
 def _free(*objs):
     """Delete models and flush GPU memory."""
     for obj in objs:
@@ -95,35 +130,56 @@ def format_duration(seconds: float) -> str:
     return " ".join(parts)
 
 
-def build_markdown(segments: list[dict], audio_file: str, language: str) -> str:
+def build_markdown(
+    segments: list[dict],
+    audio_file: str,
+    language: str,
+    identify_speakers: bool = True,
+) -> str:
     if not segments:
         return "# Meeting Transcript\n\nNo speech detected.\n"
 
     duration = segments[-1].get("end", 0)
-    speakers = sorted({seg.get("speaker", "Unknown") for seg in segments})
     date_str = datetime.now().strftime("%Y-%m-%d %H:%M")
 
-    talk_time: dict[str, float] = defaultdict(float)
-    for seg in segments:
-        spk = seg.get("speaker", "Unknown")
-        talk_time[spk] += seg.get("end", 0) - seg.get("start", 0)
-
-    lines = [
-        "# Meeting Transcript",
-        "",
-        f"**Date:** {date_str}  ",
-        f"**Duration:** {format_duration(duration)}  ",
-        f"**Language:** {language.upper()}  ",
-        f"**Speakers detected:** {len(speakers)}",
-        "",
-        "## Speaker Summary",
-        "",
+    meta = [
+        f"**Date:** {date_str}",
+        f"**Duration:** {format_duration(duration)}",
+        f"**Language:** {language.upper()}",
     ]
-    for spk in speakers:
-        pct = (talk_time[spk] / duration * 100) if duration > 0 else 0
-        lines.append(f"- **{spk}**: {format_duration(talk_time[spk])} ({pct:.0f}%)")
 
-    lines += ["", "---", "", "## Transcript", ""]
+    speaker_summary: list[str] = []
+    if identify_speakers:
+        speakers = sorted({seg.get("speaker", "Unknown") for seg in segments})
+        meta.append(f"**Speakers detected:** {len(speakers)}")
+
+        talk_time: dict[str, float] = defaultdict(float)
+        for seg in segments:
+            spk = seg.get("speaker", "Unknown")
+            talk_time[spk] += seg.get("end", 0) - seg.get("start", 0)
+
+        speaker_summary = ["## Speaker Summary", ""]
+        for spk in speakers:
+            pct = (talk_time[spk] / duration * 100) if duration > 0 else 0
+            speaker_summary.append(
+                f"- **{spk}**: {format_duration(talk_time[spk])} ({pct:.0f}%)"
+            )
+
+    # Two trailing spaces = markdown hard line break between metadata lines.
+    lines = ["# Meeting Transcript", "", "  \n".join(meta), ""]
+    if speaker_summary:
+        lines += speaker_summary + [""]
+    lines += ["---", "", "## Transcript", ""]
+
+    if not identify_speakers:
+        # No speakers to group by, so each segment stands alone behind its timestamp.
+        for seg in segments:
+            text = seg.get("text", "").strip()
+            if not text:
+                continue
+            lines.append(f"`[{format_timestamp(seg.get('start', 0))}]` {text}")
+            lines.append("")
+        return "\n".join(lines)
 
     current_speaker = None
     buffer: list[str] = []
@@ -150,46 +206,69 @@ def build_markdown(segments: list[dict], audio_file: str, language: str) -> str:
     return "\n".join(lines)
 
 
-def build_json(segments: list[dict], audio_file: str, language: str) -> dict:
+def build_json(
+    segments: list[dict],
+    audio_file: str,
+    language: str,
+    identify_speakers: bool = True,
+) -> dict:
     duration = segments[-1].get("end", 0) if segments else 0
-    speakers = sorted({seg.get("speaker", "Unknown") for seg in segments})
-    return {
+
+    data: dict = {
         "title": Path(audio_file).stem,
         "date": datetime.now().isoformat(timespec="seconds"),
         "language": language,
         "duration_seconds": round(duration, 3),
-        "speakers": speakers,
-        "segments": [
-            {
-                "speaker": seg.get("speaker", "Unknown"),
-                "start": round(seg.get("start", 0), 3),
-                "end": round(seg.get("end", 0), 3),
-                "text": seg.get("text", "").strip(),
-            }
-            for seg in segments
-            if seg.get("text", "").strip()
-        ],
     }
+    if identify_speakers:
+        data["speakers"] = sorted({seg.get("speaker", "Unknown") for seg in segments})
+
+    out_segments = []
+    for seg in segments:
+        text = seg.get("text", "").strip()
+        if not text:
+            continue
+        entry: dict = {}
+        if identify_speakers:
+            entry["speaker"] = seg.get("speaker", "Unknown")
+        entry["start"] = round(seg.get("start", 0), 3)
+        entry["end"] = round(seg.get("end", 0), 3)
+        entry["text"] = text
+        out_segments.append(entry)
+
+    data["segments"] = out_segments
+    return data
 
 
 def run(
     audio_path: str,
-    hf_token: str,
+    hf_token: Optional[str] = None,
     model_size: str = "large-v2",
     language: Optional[str] = None,
     backend: str = "mlx",
     num_speakers: Optional[int] = None,
     min_speakers: Optional[int] = None,
     max_speakers: Optional[int] = None,
+    identify_speakers: bool = True,
     include_json: bool = True,
     output_dir: str = "outputs",
     on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> tuple[str, Optional[str], str]:
     """
     Full pipeline: transcribe → align → diarize → assign speakers → write outputs.
+
+    With identify_speakers=False the diarization and speaker-assignment stages are
+    skipped entirely — the output is a plain timestamped transcript, no hf_token is
+    needed, and the slowest stage of the pipeline is avoided.
+
     on_progress(fraction: float, message: str) is called at each step.
     Returns (markdown_path, json_path_or_None, markdown_text).
     """
+    if identify_speakers and not hf_token:
+        raise ValueError(
+            "A HuggingFace token is required for speaker diarization. Set HF_TOKEN "
+            "in .env, or pass identify_speakers=False to transcribe without it."
+        )
 
     def progress(frac: float, msg: str):
         if on_progress:
@@ -201,21 +280,25 @@ def run(
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     stem = Path(audio_path).stem
 
+    # ── Step 0: Decode to a waveform ──────────────────────────────────────────
+    # Done once up front so video containers (.mp4, .mov, …) are demuxed a single
+    # time and the same array feeds transcription, alignment and diarization.
+    progress(0.02, "Decoding audio...")
+    audio = load_audio(audio_path)
+
     # ── Step 1: Transcribe ────────────────────────────────────────────────────
     if backend == "mlx":
         import mlx_whisper
         repo = MLX_REPOS.get(model_size, MLX_REPOS["large-v2"])
         progress(0.05, "Loading Whisper model (MLX / Apple Silicon GPU)...")
         result = mlx_whisper.transcribe(
-            audio_path,
+            audio,
             path_or_hf_repo=repo,
             language=language,
             word_timestamps=True,
         )
         progress(0.30, "Transcription complete (MLX)")
         detected_lang = result.get("language", language or "en")
-        # Load audio array for alignment (whisperx.align needs numpy array)
-        audio = whisperx.load_audio(audio_path)
 
     else:  # faster-whisper
         compute_type = "float16" if whisper_device == "cuda" else "int8"
@@ -225,7 +308,6 @@ def run(
             model_size, whisper_device, compute_type=compute_type, language=language
         )
         progress(0.10, f"Transcribing audio ({device_label})...")
-        audio = whisperx.load_audio(audio_path)
         result = model.transcribe(audio, batch_size=16 if whisper_device == "cuda" else 8)
         _free(model)
         progress(0.30, "Transcription complete")
@@ -242,36 +324,47 @@ def run(
     )
     _free(align_model)
 
-    # ── Step 3: Diarize ───────────────────────────────────────────────────────
-    progress(0.60, f"Running speaker diarization ({pyannote_device.upper()})...")
-    diarize_model = DiarizationPipeline(use_auth_token=hf_token, device=pyannote_device)
+    # ── Steps 3 & 4: Diarize and assign speakers ──────────────────────────────
+    if identify_speakers:
+        progress(0.60, f"Running speaker diarization ({pyannote_device.upper()})...")
+        # whisperx 3.8 renamed the auth kwarg use_auth_token → token.
+        token_kwarg = (
+            "token"
+            if "token" in inspect.signature(DiarizationPipeline.__init__).parameters
+            else "use_auth_token"
+        )
+        diarize_model = DiarizationPipeline(
+            device=pyannote_device, **{token_kwarg: hf_token}
+        )
 
-    diarize_kwargs: dict = {}
-    if num_speakers is not None:
-        diarize_kwargs["num_speakers"] = num_speakers
+        diarize_kwargs: dict = {}
+        if num_speakers is not None:
+            diarize_kwargs["num_speakers"] = num_speakers
+        else:
+            if min_speakers is not None:
+                diarize_kwargs["min_speakers"] = min_speakers
+            if max_speakers is not None:
+                diarize_kwargs["max_speakers"] = max_speakers
+
+        diarize_segments = diarize_model(audio, **diarize_kwargs)
+        _free(diarize_model)
+
+        progress(0.85, "Assigning speaker labels...")
+        result = assign_word_speakers(diarize_segments, result)
     else:
-        if min_speakers is not None:
-            diarize_kwargs["min_speakers"] = min_speakers
-        if max_speakers is not None:
-            diarize_kwargs["max_speakers"] = max_speakers
+        progress(0.85, "Skipping speaker diarization")
 
-    diarize_segments = diarize_model(audio, **diarize_kwargs)
-    _free(diarize_model)
-
-    # ── Step 4: Assign speakers ───────────────────────────────────────────────
-    progress(0.85, "Assigning speaker labels...")
-    result = assign_word_speakers(diarize_segments, result)
     segments = result["segments"]
 
     # ── Step 5: Write outputs ─────────────────────────────────────────────────
     progress(0.95, "Writing outputs...")
-    md_text = build_markdown(segments, audio_path, detected_lang)
+    md_text = build_markdown(segments, audio_path, detected_lang, identify_speakers)
     md_path = output_path / f"{stem}_{timestamp}.md"
     md_path.write_text(md_text, encoding="utf-8")
 
     json_path = None
     if include_json:
-        json_data = build_json(segments, audio_path, detected_lang)
+        json_data = build_json(segments, audio_path, detected_lang, identify_speakers)
         json_path = output_path / f"{stem}_{timestamp}.json"
         json_path.write_text(
             json.dumps(json_data, indent=2, ensure_ascii=False), encoding="utf-8"

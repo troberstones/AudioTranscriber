@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 CLI for batch transcription and diarization.
-Usage: transcribeFiles [options] file1.m4a file2.mp3 *.wav
+Usage: transcribeFiles [options] file1.m4a file2.mp4 *.wav
 """
 
 import argparse
@@ -47,9 +47,13 @@ def build_parser() -> argparse.ArgumentParser:
         epilog="""
 examples:
   transcribeFiles meeting.m4a
-  transcribeFiles *.m4a *.mp3
+  transcribeFiles screen_recording.mp4
+  transcribeFiles *.mp4 *.m4a *.mp3
   transcribeFiles -m medium -s 3 interview.wav
-  transcribeFiles --auto --min 2 --max 6 -o ~/transcripts *.m4a
+  transcribeFiles --auto --min 2 --max 6 -o ~/transcripts *.mp4
+
+Video files (.mp4, .mov, .mkv, ...) are accepted — the audio track is
+extracted with ffmpeg automatically.
         """,
     )
 
@@ -113,6 +117,15 @@ examples:
     )
 
     p.add_argument(
+        "--no-diarize",
+        action="store_true",
+        help=(
+            "transcribe only — skip speaker diarization. Much faster, and needs "
+            "no HuggingFace token. Output is a plain timestamped transcript."
+        ),
+    )
+
+    p.add_argument(
         "--no-json",
         action="store_true",
         help="skip JSON output, write markdown only",
@@ -144,12 +157,19 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
 
-    # Resolve token
+    identify_speakers = not args.no_diarize
+
+    # Resolve token — only diarization needs it
     hf_token = args.token or os.getenv("HF_TOKEN", "")
-    if not hf_token:
+    if identify_speakers and not hf_token:
         err("No HuggingFace token found.")
-        err("Set HF_TOKEN in .env or pass --token hf_...")
+        err("Set HF_TOKEN in .env, pass --token hf_..., or use --no-diarize.")
         sys.exit(1)
+
+    if args.no_diarize and (
+        args.speakers is not None or args.min is not None or args.max is not None
+    ):
+        warn("--no-diarize skips speaker detection; speaker count options ignored.")
 
     # Resolve files — filter out anything that doesn't exist
     files = [Path(f) for f in args.files]
@@ -197,6 +217,7 @@ def main():
                 backend=args.backend,
                 model_size=args.model,
                 language=args.language,
+                identify_speakers=identify_speakers,
                 include_json=include_json,
                 output_dir=output_dir,
                 on_progress=on_progress,

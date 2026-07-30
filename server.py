@@ -61,7 +61,11 @@ async def start_transcribe(
     UPLOADS_DIR.mkdir(exist_ok=True)
     suffix = Path(audio.filename or "audio.webm").suffix or ".webm"
     audio_path = UPLOADS_DIR / f"{job_id}{suffix}"
-    audio_path.write_bytes(await audio.read())
+    # Streamed in chunks — video uploads (.mp4, .mov) are far larger than the
+    # audio recordings this endpoint started out serving.
+    with audio_path.open("wb") as out:
+        while chunk := await audio.read(1024 * 1024):
+            out.write(chunk)
 
     _jobs[job_id] = {"status": "running", "progress": [], "result": None, "error": None}
 

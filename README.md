@@ -1,11 +1,12 @@
 # AudioTranscriber
 
-Transcribe and diarize audio recordings into speaker-labeled markdown using [WhisperX](https://github.com/m-bain/whisperX) and [pyannote.audio](https://github.com/pyannote/pyannote-audio).
+Transcribe and diarize audio and video recordings into speaker-labeled markdown using [WhisperX](https://github.com/m-bain/whisperX) and [pyannote.audio](https://github.com/pyannote/pyannote-audio).
 
-Supports a desktop GUI, a CLI for batch processing, and an optional Gradio web UI. Runs on macOS (Apple Silicon MLX or CPU) and Windows/Linux (CUDA or CPU).
+Supports a desktop GUI, a CLI for batch processing, and an optional web UI. Runs on macOS (Apple Silicon MLX or CPU) and Windows/Linux (CUDA or CPU).
 
 ## Features
 
+- Accepts audio *and* video — `.mp4`, `.mov`, `.mkv`, `.m4a`, `.mp3`, `.wav` and anything else ffmpeg can read; the audio track is extracted automatically
 - Speaker diarization — identifies and labels each speaker in the transcript
 - Auto-detects number of speakers, or you can specify an exact count
 - Two transcription backends: **MLX** (Apple Silicon GPU) and **faster-whisper** (CPU/CUDA)
@@ -58,15 +59,16 @@ HF_TOKEN=hf_your_token_here
 run.bat         # Windows
 ```
 
-Select an audio file, configure options, and click **Transcribe**.
+Select an audio or video file, configure options, and click **Transcribe**.
 
 ### CLI (batch)
 
 ```bash
 ./transcribeFiles meeting.m4a
-./transcribeFiles *.m4a *.mp3
+./transcribeFiles screen_recording.mp4
+./transcribeFiles *.mp4 *.m4a *.mp3
 ./transcribeFiles -m medium -s 3 interview.wav
-./transcribeFiles --auto --min 2 --max 6 -o ~/transcripts *.m4a
+./transcribeFiles --auto --min 2 --max 6 -o ~/transcripts *.mp4
 ```
 
 **Key options:**
@@ -79,18 +81,34 @@ Select an audio file, configure options, and click **Transcribe**.
 | `-l`, `--language` | Language code e.g. `en`, `fr` (default: auto-detect) |
 | `-o`, `--output-dir` | Output folder (default: same folder as input file) |
 | `--backend` | `mlx` or `faster-whisper` |
+| `--no-diarize` | Transcribe only — skip speaker detection. No HuggingFace token needed |
 | `--no-json` | Skip JSON output, write markdown only |
+
+Diarization is the slowest stage of the pipeline and the only one that needs a
+HuggingFace token. If you just want the words, `--no-diarize` skips it:
+
+```bash
+./transcribeFiles --no-diarize lecture.mp4
+```
+
+The transcript is then plain timestamped paragraphs, with no speaker headings and
+no `speakers` key in the JSON:
+
+```markdown
+`[00:00]` Hello everyone, thanks for joining the meeting today.
+```
 
 ### Web UI (optional)
 
 ```bash
-./run_web.sh    # macOS
-run_web.bat     # Windows
+./run_server.sh    # macOS — serves on http://localhost:7860
 ```
+
+Record in the browser, or drop in an audio or video file.
 
 ## Output
 
-Each audio file produces:
+Each input file produces:
 
 - `filename_YYYYMMDD_HHMMSS.md` — speaker-labeled transcript in markdown
 - `filename_YYYYMMDD_HHMMSS.json` — full structured output with timestamps

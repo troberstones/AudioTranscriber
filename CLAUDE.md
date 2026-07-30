@@ -40,6 +40,7 @@ diarize.run()          ← single entry point for the full pipeline
 
 ### Pipeline steps inside `diarize.run()`
 
+0. **Decode** — `diarize.load_audio()` shells out to ffmpeg once, producing a 16 kHz mono float32 array. This is what makes video containers (`.mp4`, `.mov`, `.mkv`, …) valid inputs everywhere: the audio track is demuxed transparently. Every later stage takes the *array*, never the path, so a large video is decoded exactly once.
 1. **Transcribe** — MLX (`mlx_whisper.transcribe`) or faster-whisper (`whisperx.load_model`)
 2. **Align** — `whisperx.align` (always CPU; ctranslate2 doesn't support MPS)
 3. **Diarize** — `pyannote DiarizationPipeline` (uses MPS on macOS, CUDA on Windows/Linux)
@@ -66,6 +67,8 @@ Outputs are written next to the input file by default, or to the directory speci
 
 ## Key constraints
 
+- `identify_speakers=False` (CLI: `--no-diarize`) skips pipeline steps 3–4. It is the only mode that runs without an `HF_TOKEN`, so the token check in `run()` is conditional on it. `build_markdown()`/`build_json()` take the same flag and drop the speaker summary, speaker headings and `speakers` key accordingly. Only the CLI exposes it — the GUI and web UI always diarize.
+- **ffmpeg** must be on PATH. It is the only decoder — without it nothing transcribes, video or not. `diarize.load_audio()` checks for it up front and raises an install hint rather than letting the failure surface as a subprocess error.
 - **HF_TOKEN** is required at runtime for pyannote diarization. It's read from `.env` via `python-dotenv`. The `.env` file is gitignored.
 - MLX backend requires macOS + Apple Silicon + `mlx-whisper` installed. faster-whisper works everywhere.
 - The `transcribeFiles` file (no extension) is the installed CLI executable — it is the same code as `transcribe_files.py`.
