@@ -59,8 +59,13 @@ HF_TOKEN=hf_your_token_here
 run.bat         # Windows
 ```
 
-Select an audio or video file, configure options, and click **Transcribe**. Untick
-**Identify speakers** to transcribe only — that mode needs no HuggingFace token.
+On macOS you can also double-click `run.command` in Finder instead of using
+the terminal (first launch: right-click it, choose **Open**, then confirm —
+macOS blocks unsigned scripts on a plain double-click the first time).
+
+Select an audio or video file, configure options, and click **Transcribe**. Drag a
+file in from Finder or Voice Memos, or use **Browse…**. Untick **Identify speakers**
+to transcribe only — that mode needs no HuggingFace token.
 
 ### CLI (batch)
 
