@@ -29,14 +29,8 @@ python -m pip install --upgrade pip
 echo =^> Installing PyTorch (CUDA 12.1 — remove +cu121 for CPU-only)...
 pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu121
 
-echo =^> Installing WhisperX...
-pip install whisperx
-
-echo =^> Installing pyannote.audio...
-pip install "pyannote.audio>=3.1"
-
-echo =^> Installing Gradio and utils...
-pip install "gradio>=4.0" python-dotenv
+echo =^> Installing project dependencies...
+pip install -r requirements.txt
 
 echo.
 echo =^> Setup complete!
@@ -44,6 +38,9 @@ echo.
 echo Next steps:
 echo   1. Copy .env.example to .env and add your HuggingFace token:
 echo        copy .env.example .env
+echo.
+echo      For the web UI instead:
+echo        copy config.example.yaml config.yaml
 echo.
 echo   2. Get a free token at: https://huggingface.co/settings/tokens
 echo.

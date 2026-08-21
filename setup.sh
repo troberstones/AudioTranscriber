@@ -1,8 +1,8 @@
 #!/bin/bash
 set -e
 
-echo "==> Installing Python 3.11..."
-brew install python@3.11
+echo "==> Installing Python 3.11 and ffmpeg..."
+brew install python@3.11 ffmpeg
 
 PYTHON=/opt/homebrew/bin/python3.11
 
@@ -16,14 +16,13 @@ pip install --upgrade pip
 echo "==> Installing PyTorch (Apple Silicon)..."
 pip install torch torchaudio
 
-echo "==> Installing WhisperX and dependencies..."
-pip install whisperx
+echo "==> Installing project dependencies..."
+pip install -r requirements.txt
 
-echo "==> Installing pyannote.audio..."
-pip install "pyannote.audio>=3.1"
-
-echo "==> Installing Gradio and utils..."
-pip install "gradio>=4.0" python-dotenv
+if [ "$(uname -m)" = "arm64" ]; then
+  echo "==> Installing MLX backend (Apple Silicon)..."
+  pip install mlx-whisper
+fi
 
 echo ""
 echo "==> Setup complete!"
@@ -31,6 +30,9 @@ echo ""
 echo "Next steps:"
 echo "  1. Copy .env.example to .env and add your HuggingFace token:"
 echo "       cp .env.example .env"
+echo ""
+echo "     For the web UI (./run_server.sh) instead:"
+echo "       cp config.example.yaml config.yaml"
 echo ""
 echo "  2. Get a free HF token at: https://huggingface.co/settings/tokens"
 echo ""

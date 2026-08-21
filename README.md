@@ -102,7 +102,8 @@ no `speakers` key in the JSON:
 ### Web UI (optional)
 
 ```bash
-./run_server.sh    # macOS — serves on http://localhost:7860
+cp config.example.yaml config.yaml   # first time only — then add your HF token
+./run_server.sh                      # macOS — serves on http://localhost:7860
 ```
 
 Record in the browser, or drop in an audio or video file. Untick **Identify speakers**
