@@ -15,6 +15,7 @@ from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 import torch
 from dotenv import load_dotenv
+from tkinterdnd2 import DND_FILES, TkinterDnD
 
 load_dotenv(Path(__file__).parent / ".env")
 
@@ -91,6 +92,11 @@ class WisperXApp:
         ttk.Button(file_lf, text="Browse…", command=self._browse_file, width=9).pack(
             side=tk.LEFT, padx=(6, 0)
         )
+
+        # Drag a file in from Finder, Voice Memos, etc.
+        for widget in (file_lf, self.file_entry):
+            widget.drop_target_register(DND_FILES)
+            widget.dnd_bind("<<Drop>>", self._on_file_drop)
 
         # ── Settings ──────────────────────────────────────────────────────────
         settings_lf = ttk.LabelFrame(main, text="Settings", padding=6)
@@ -292,6 +298,11 @@ class WisperXApp:
         if path:
             self.audio_file.set(path)
 
+    def _on_file_drop(self, event):
+        paths = self.root.tk.splitlist(event.data)
+        if paths:
+            self.audio_file.set(paths[0])
+
     def _browse_output(self):
         path = filedialog.askdirectory(title="Select Output Folder")
         if path:
@@ -438,6 +449,6 @@ class WisperXApp:
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    root = tk.Tk()
+    root = TkinterDnD.Tk()
     app = WisperXApp(root)
     root.mainloop()
