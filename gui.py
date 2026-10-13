@@ -41,7 +41,7 @@ def open_path(path: str):
     else:
         subprocess.Popen(["xdg-open", path])
 
-WHISPER_MODELS = ["tiny", "base", "small", "medium", "large-v2", "large-v3"]
+WHISPER_MODELS = ["tiny", "base", "small", "medium", "large-v2", "large-v3", "large-v3-turbo"]
 LANGUAGES = [
     "Auto", "en", "es", "fr", "de", "it", "pt", "nl", "pl", "ru",
     "zh", "ja", "ko", "ar", "hi", "tr", "sv", "da", "fi", "no",
@@ -59,7 +59,7 @@ class WisperXApp:
         self.audio_file    = tk.StringVar()
         self.hf_token      = tk.StringVar(value=os.getenv("HF_TOKEN", ""))
         self.backend       = tk.StringVar(value="mlx" if MLX_AVAILABLE else "faster-whisper")
-        self.model         = tk.StringVar(value="large-v2")
+        self.model         = tk.StringVar(value="large-v3-turbo")
         self.language      = tk.StringVar(value="Auto")
         self.identify_speakers = tk.BooleanVar(value=True)
         self.auto_speakers = tk.BooleanVar(value=True)

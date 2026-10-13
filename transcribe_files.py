@@ -66,10 +66,17 @@ extracted with ffmpeg automatically.
 
     p.add_argument(
         "-m", "--model",
-        default="large-v2",
-        choices=["tiny", "base", "small", "medium", "large-v2", "large-v3"],
+        default="large-v3-turbo",
+        choices=["tiny", "base", "small", "medium", "large-v2", "large-v3", "large-v3-turbo"],
         metavar="MODEL",
-        help="Whisper model size (default: large-v2)",
+        help="Whisper model size (default: large-v3-turbo)",
+    )
+
+    p.add_argument(
+        "--prompt",
+        default=None,
+        metavar="TEXT",
+        help="glossary of names/terms to bias transcription, e.g. \"Kelly, Carter\"",
     )
 
     p.add_argument(
@@ -216,6 +223,7 @@ def main():
                 hf_token=hf_token,
                 backend=args.backend,
                 model_size=args.model,
+                initial_prompt=args.prompt,
                 language=args.language,
                 identify_speakers=identify_speakers,
                 include_json=include_json,

@@ -10,7 +10,7 @@ hf_token: "hf_your_token_here"
 # output_dir: "outputs"
 
 # Ollama settings for AI summary (optional)
-# Run: ollama pull gemma4:4b
+# Run: ollama pull qwen3.6
 ollama:
-  model: "gemma4:e4b"
+  model: "qwen3.6:latest"
   base_url: "http://localhost:11434"

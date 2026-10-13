@@ -41,6 +41,7 @@ MLX_REPOS = {
     "medium":   "mlx-community/whisper-medium-mlx",
     "large-v2": "mlx-community/whisper-large-v2-mlx",
     "large-v3": "mlx-community/whisper-large-v3-mlx",
+    "large-v3-turbo": "mlx-community/whisper-large-v3-turbo",
 }
 
 def importlib_check(name: str) -> bool:
@@ -106,6 +107,32 @@ def _free(*objs):
         torch.cuda.empty_cache()
     elif IS_MACOS and torch.backends.mps.is_available():
         torch.mps.empty_cache()
+
+
+def collapse_repeats(segments: list[dict], max_run: int = 3) -> list[dict]:
+    """
+    Whisper sometimes loops, emitting the same short line dozens of times over a
+    stretch of audio. Runs of more than `max_run` identical consecutive segments
+    from the same speaker are merged into one segment spanning the run. Shorter
+    runs are kept: "Yeah." three times in a row is plausible backchannel.
+    """
+    out: list[dict] = []
+    i = 0
+    while i < len(segments):
+        j = i + 1
+        key = (segments[i].get("text", "").strip().lower(), segments[i].get("speaker"))
+        while j < len(segments) and (
+            segments[j].get("text", "").strip().lower(), segments[j].get("speaker")
+        ) == key:
+            j += 1
+        if j - i > max_run:
+            merged = dict(segments[i])
+            merged["end"] = segments[j - 1].get("end", merged.get("end", 0))
+            out.append(merged)
+        else:
+            out.extend(segments[i:j])
+        i = j
+    return out
 
 
 def format_timestamp(seconds: float) -> str:
@@ -243,7 +270,7 @@ def build_json(
 def run(
     audio_path: str,
     hf_token: Optional[str] = None,
-    model_size: str = "large-v2",
+    model_size: str = "large-v3-turbo",
     language: Optional[str] = None,
     backend: str = "mlx",
     num_speakers: Optional[int] = None,
@@ -252,6 +279,7 @@ def run(
     identify_speakers: bool = True,
     include_json: bool = True,
     output_dir: str = "outputs",
+    initial_prompt: Optional[str] = None,
     on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> tuple[str, Optional[str], str]:
     """
@@ -289,13 +317,19 @@ def run(
     # ── Step 1: Transcribe ────────────────────────────────────────────────────
     if backend == "mlx":
         import mlx_whisper
-        repo = MLX_REPOS.get(model_size, MLX_REPOS["large-v2"])
+        repo = MLX_REPOS.get(model_size, MLX_REPOS["large-v3-turbo"])
         progress(0.05, "Loading Whisper model (MLX / Apple Silicon GPU)...")
         result = mlx_whisper.transcribe(
             audio,
             path_or_hf_repo=repo,
             language=language,
+            # word_timestamps is required by hallucination_silence_threshold.
             word_timestamps=True,
+            # Without VAD, Whisper loops or invents text over silence; breaking the
+            # feedback from previous text and skipping silent gaps contains that.
+            condition_on_previous_text=False,
+            hallucination_silence_threshold=2.0,
+            initial_prompt=initial_prompt,
         )
         progress(0.30, "Transcription complete (MLX)")
         detected_lang = result.get("language", language or "en")
@@ -305,7 +339,8 @@ def run(
         device_label = whisper_device.upper()
         progress(0.05, f"Loading Whisper model (faster-whisper / {device_label})...")
         model = whisperx.load_model(
-            model_size, whisper_device, compute_type=compute_type, language=language
+            model_size, whisper_device, compute_type=compute_type, language=language,
+            asr_options={"initial_prompt": initial_prompt, "condition_on_previous_text": False},
         )
         progress(0.10, f"Transcribing audio ({device_label})...")
         result = model.transcribe(audio, batch_size=16 if whisper_device == "cuda" else 8)
@@ -354,7 +389,7 @@ def run(
     else:
         progress(0.85, "Skipping speaker diarization")
 
-    segments = result["segments"]
+    segments = collapse_repeats(result["segments"])
 
     # ── Step 5: Write outputs ─────────────────────────────────────────────────
     progress(0.95, "Writing outputs...")

@@ -43,7 +43,7 @@ def _load_config() -> dict:
 @app.post("/transcribe")
 async def start_transcribe(
     audio: UploadFile = File(...),
-    model_size: str = Form("large-v2"),
+    model_size: str = Form("large-v3-turbo"),
     language: Optional[str] = Form(None),
     speaker_mode: str = Form("auto"),
     num_speakers: Optional[int] = Form(None),
@@ -112,8 +112,9 @@ async def start_transcribe(
                 try:
                     result["summary"] = summarize.run(
                         transcript=md_text,
-                        model=ollama_cfg.get("model", "gemma4:4b"),
+                        model=ollama_cfg.get("model", "qwen3.6:latest"),
                         base_url=ollama_cfg.get("base_url", "http://localhost:11434"),
+                        on_progress=lambda msg: on_progress(0.97, msg),
                     )
                 except Exception as summ_exc:
                     log.error("Summary failed for job %s: %s", job_id, summ_exc)
