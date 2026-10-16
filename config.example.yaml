@@ -14,3 +14,14 @@ hf_token: "hf_your_token_here"
 ollama:
   model: "qwen3.6:latest"
   base_url: "http://localhost:11434"
+
+# Inference worker for grader (grader_worker.py) — optional.
+# Transcribes critique recordings and drafts feedback for grader; see the
+# "Grader worker" section of README.md.
+# grader:
+#   url: "https://grader.example.byu.edu"   # https://127.0.0.1:3000 on the grader VM itself
+#   worker_token: ""                        # from `npm run worker -- add <name>` on the grader host
+#   verify_tls: false                       # only allowed with a 127.0.0.1 / localhost url
+#   ca_file: "/path/to/ca.pem"              # if grader's certificate isn't publicly trusted
+#   whisper_model: "large-v3-turbo"
+#   min_free_vram_gb: 12                    # skip transcription while the GPU has less free than this

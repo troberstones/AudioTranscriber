@@ -5,6 +5,9 @@ config.yaml
 # Server runtime dirs
 uploads/
 
+# Written by setup-linux.sh for this machine
+worker.env
+
 # Python
 venv/
 __pycache__/
