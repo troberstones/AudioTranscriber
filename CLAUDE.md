@@ -22,11 +22,11 @@ setup.bat         # Windows — installs CUDA PyTorch by default
 cp .env.example .env   # then set HF_TOKEN=hf_...
 ```
 
-There are no tests and no linter configuration.
+The only tests are the worker's (`venv/bin/python -m unittest test_grader_worker`). There is no linter configuration.
 
 ## Architecture
 
-`diarize.py` is the sole pipeline module. Both front-ends call `diarize.run()` and nothing else from it.
+`diarize.py` is the sole pipeline module. Both front-ends call `diarize.run()`. `grader_worker.py` (pulls jobs from the grader app; configured by `config.yaml`) calls `diarize.transcribe()` and `build_json()`; its tests are `python -m unittest test_grader_worker`.
 
 ```
 diarize.run()          ← single entry point for the full pipeline

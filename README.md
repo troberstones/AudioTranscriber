@@ -60,6 +60,10 @@ this folder. Errors are logged to `~/Library/Logs/AudioTranscriber.log`.
 
 On Windows, double-click `run.bat`.
 
+Type names and unusual terms in **Vocabulary** to help Whisper spell them (a hint,
+not a guarantee). When recording a critique, say each student's first and last name
+as you start on their work.
+
 Select an audio or video file, configure options, and click **Transcribe**. Drag a
 file in from Finder or Voice Memos, or use **Browse…**. Untick **Identify speakers**
 to transcribe only — that mode needs no HuggingFace token.
@@ -107,6 +111,27 @@ Each input file produces:
 
 - `filename_YYYYMMDD_HHMMSS.md` — speaker-labeled transcript in markdown
 - `filename_YYYYMMDD_HHMMSS.json` — full structured output with timestamps
+
+## Grader worker
+
+`grader_worker.py` lets [grader](https://github.com/troberstones/grader) use this machine to
+transcribe recorded class critiques and to draft feedback with the local Ollama model. It pulls
+jobs from grader over HTTPS, so this machine needs no open port, and it runs the same way on
+grader's own GPU server and on a Mac.
+
+1. On the grader host, issue this machine a token: `npm run worker -- add <name>`.
+2. Copy `config.example.yaml` to `config.yaml` and fill in the `grader:` section with grader's URL and the
+   token. Speaker identification needs `hf_token` as well.
+3. Check it: `venv/bin/python grader_worker.py --check`. This runs a self-test (on NVIDIA, a short
+   CUDA transcription) and prints what the worker will offer grader.
+4. Run it: `venv/bin/python grader_worker.py`. On the grader VM it runs as
+   `grader-worker.service`, installed by grader's deploy.
+
+Linux with an NVIDIA GPU: set up with `./setup-linux.sh` rather than `setup.sh`.
+
+Recordings are downloaded for one job at a time into a temporary directory and deleted when the
+job ends. No transcripts are saved on this machine. Every prompt, and every check on a result, is
+grader's; the worker only runs what it's given.
 
 ## License
 

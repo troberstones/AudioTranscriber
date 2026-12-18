@@ -61,6 +61,7 @@ class WisperXApp:
         self.backend       = tk.StringVar(value="mlx" if MLX_AVAILABLE else "faster-whisper")
         self.model         = tk.StringVar(value="large-v3-turbo")
         self.language      = tk.StringVar(value="Auto")
+        self.vocabulary    = tk.StringVar()
         self.identify_speakers = tk.BooleanVar(value=True)
         self.auto_speakers = tk.BooleanVar(value=True)
         self.num_speakers  = tk.IntVar(value=2)
@@ -144,6 +145,19 @@ class WisperXApp:
             ml_row, textvariable=self.language, values=LANGUAGES,
             state="readonly", width=10
         ).pack(side=tk.LEFT)
+
+        # Names + vocabulary, passed to Whisper as its prompt
+        vocab_row = ttk.Frame(settings_lf)
+        vocab_row.pack(fill=tk.X, pady=2)
+        ttk.Label(vocab_row, text="Vocabulary:", width=12, anchor=tk.W).pack(side=tk.LEFT)
+        ttk.Entry(vocab_row, textvariable=self.vocabulary).pack(
+            side=tk.LEFT, fill=tk.X, expand=True
+        )
+        ttk.Label(
+            settings_lf,
+            text="Optional: names and unusual terms, separated by commas. Keep it short.",
+            foreground="gray",
+        ).pack(anchor=tk.W)
 
         # ── Speakers ──────────────────────────────────────────────────────────
         spk_lf = ttk.LabelFrame(main, text="Speakers", padding=6)
@@ -385,6 +399,7 @@ class WisperXApp:
         backend = self.backend.get()
         model_size = self.model.get()
         language = None if self.language.get() == "Auto" else self.language.get()
+        initial_prompt = self.vocabulary.get().strip() or None
         include_json = self.include_json.get()
 
         def worker():
@@ -396,6 +411,7 @@ class WisperXApp:
                     backend=backend,
                     model_size=model_size,
                     language=language,
+                    initial_prompt=initial_prompt,
                     identify_speakers=identify_speakers,
                     include_json=include_json,
                     output_dir=output_dir,

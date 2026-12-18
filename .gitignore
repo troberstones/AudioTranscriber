@@ -1,8 +1,12 @@
 # Secrets
 .env
+config.yaml
 
 # Built by make_app.sh
 *.app/
+
+# Written by setup-linux.sh for this machine
+worker.env
 
 # Python
 venv/

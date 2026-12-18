@@ -6,11 +6,13 @@ Supports two transcription backends:
 """
 
 import gc
+import importlib
 import inspect
 import json
 import platform
 import shutil
 import sys
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from collections import defaultdict
@@ -107,6 +109,75 @@ def _free(*objs):
         torch.cuda.empty_cache()
     elif IS_MACOS and torch.backends.mps.is_available():
         torch.mps.empty_cache()
+
+
+@contextmanager
+def _carry_prompt():
+    """
+    With condition_on_previous_text=False, mlx_whisper gives initial_prompt to the
+    first 30-second window only, so names and vocabulary are lost after that.
+    Re-supply it to every later window.
+    """
+    # The package re-exports a transcribe() function that hides the submodule name.
+    module = importlib.import_module("mlx_whisper.transcribe")
+    original = module.DecodingOptions
+    first: list = []
+
+    def options(**kwargs):
+        if kwargs.get("prompt"):
+            first[:] = kwargs["prompt"]
+        elif first:
+            kwargs["prompt"] = list(first)
+        return original(**kwargs)
+
+    module.DecodingOptions = options
+    try:
+        yield
+    finally:
+        module.DecodingOptions = original
+
+
+def split_on_speaker_change(segments: list[dict], min_words: int = 2) -> list[dict]:
+    """
+    Split a segment where the voice changes partway through it, using per-word
+    speakers. A run shorter than min_words stays with its neighbour, so one
+    mislabelled word doesn't break up a sentence.
+    """
+    out: list[dict] = []
+    for seg in segments:
+        runs: list[list] = []  # [speaker, words]
+        for word in seg.get("words") or []:
+            speaker = word.get("speaker") or (runs[-1][0] if runs else seg.get("speaker"))
+            if runs and runs[-1][0] == speaker:
+                runs[-1][1].append(word)
+            else:
+                runs.append([speaker, [word]])
+
+        merged: list[list] = []
+        for speaker, words in runs:
+            if merged and (len(words) < min_words or merged[-1][0] == speaker):
+                merged[-1][1].extend(words)
+            elif merged and len(merged[-1][1]) < min_words:
+                merged[-1] = [speaker, merged[-1][1] + words]
+            else:
+                merged.append([speaker, list(words)])
+
+        if len(merged) < 2:
+            out.append(seg)
+            continue
+        start = seg.get("start", 0)
+        for i, (speaker, words) in enumerate(merged):
+            # Alignment leaves some tokens (numbers, symbols) without times.
+            times = [w["end"] for w in words if isinstance(w.get("end"), (int, float))]
+            end = seg.get("end", start) if i == len(merged) - 1 else max(times, default=start)
+            out.append({
+                "speaker": speaker,
+                "start": start,
+                "end": end,
+                "text": " ".join(str(w.get("word", "")).strip() for w in words),
+            })
+            start = end
+    return out
 
 
 def collapse_repeats(segments: list[dict], max_run: int = 3) -> list[dict]:
@@ -233,12 +304,35 @@ def build_markdown(
     return "\n".join(lines)
 
 
+def _word_entries(seg: dict, identify_speakers: bool) -> list[dict]:
+    """Aligned words, one per whitespace-separated token of the segment text.
+    Alignment can't place some tokens (numbers, symbols); those keep null times."""
+    out = []
+    for w in seg.get("words") or []:
+        word = str(w.get("word", "")).strip()
+        if not word:
+            continue
+        entry: dict = {
+            "word": word,
+            "start": round(w["start"], 3) if isinstance(w.get("start"), (int, float)) else None,
+            "end": round(w["end"], 3) if isinstance(w.get("end"), (int, float)) else None,
+        }
+        if identify_speakers and w.get("speaker"):
+            entry["speaker"] = w["speaker"]
+        out.append(entry)
+    return out
+
+
 def build_json(
     segments: list[dict],
     audio_file: str,
     language: str,
     identify_speakers: bool = True,
+    include_words: bool = False,
 ) -> dict:
+    """The transcript as JSON. include_words keeps each segment's word timings
+    (and, when diarized, the speaker of each word) — the grader worker needs
+    them to place a handoff between students in the middle of a segment."""
     duration = segments[-1].get("end", 0) if segments else 0
 
     data: dict = {
@@ -261,13 +355,17 @@ def build_json(
         entry["start"] = round(seg.get("start", 0), 3)
         entry["end"] = round(seg.get("end", 0), 3)
         entry["text"] = text
+        if include_words:
+            words = _word_entries(seg, identify_speakers)
+            if words:
+                entry["words"] = words
         out_segments.append(entry)
 
     data["segments"] = out_segments
     return data
 
 
-def run(
+def transcribe(
     audio_path: str,
     hf_token: Optional[str] = None,
     model_size: str = "large-v3-turbo",
@@ -277,20 +375,21 @@ def run(
     min_speakers: Optional[int] = None,
     max_speakers: Optional[int] = None,
     identify_speakers: bool = True,
-    include_json: bool = True,
-    output_dir: str = "outputs",
     initial_prompt: Optional[str] = None,
     on_progress: Optional[Callable[[float, str], None]] = None,
-) -> tuple[str, Optional[str], str]:
+) -> tuple[list[dict], str]:
     """
-    Full pipeline: transcribe → align → diarize → assign speakers → write outputs.
+    Transcribe → align → diarize → assign speakers, writing nothing to disk.
+
+    Returns (segments, detected_language). Each segment keeps its aligned
+    "words" (with a "speaker" each when diarized); build_json(...,
+    include_words=True) carries them into the JSON.
 
     With identify_speakers=False the diarization and speaker-assignment stages are
     skipped entirely — the output is a plain timestamped transcript, no hf_token is
     needed, and the slowest stage of the pipeline is avoided.
 
     on_progress(fraction: float, message: str) is called at each step.
-    Returns (markdown_path, json_path_or_None, markdown_text).
     """
     if identify_speakers and not hf_token:
         raise ValueError(
@@ -303,10 +402,6 @@ def run(
             on_progress(frac, msg)
 
     whisper_device, pyannote_device = get_device()
-    output_path = Path(output_dir)
-    output_path.mkdir(exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    stem = Path(audio_path).stem
 
     # ── Step 0: Decode to a waveform ──────────────────────────────────────────
     # Done once up front so video containers (.mp4, .mov, …) are demuxed a single
@@ -319,18 +414,19 @@ def run(
         import mlx_whisper
         repo = MLX_REPOS.get(model_size, MLX_REPOS["large-v3-turbo"])
         progress(0.05, "Loading Whisper model (MLX / Apple Silicon GPU)...")
-        result = mlx_whisper.transcribe(
-            audio,
-            path_or_hf_repo=repo,
-            language=language,
-            # word_timestamps is required by hallucination_silence_threshold.
-            word_timestamps=True,
-            # Without VAD, Whisper loops or invents text over silence; breaking the
-            # feedback from previous text and skipping silent gaps contains that.
-            condition_on_previous_text=False,
-            hallucination_silence_threshold=2.0,
-            initial_prompt=initial_prompt,
-        )
+        with _carry_prompt():
+            result = mlx_whisper.transcribe(
+                audio,
+                path_or_hf_repo=repo,
+                language=language,
+                # word_timestamps is required by hallucination_silence_threshold.
+                word_timestamps=True,
+                # Without VAD, Whisper loops or invents text over silence; breaking the
+                # feedback from previous text and skipping silent gaps contains that.
+                condition_on_previous_text=False,
+                hallucination_silence_threshold=2.0,
+                initial_prompt=initial_prompt,
+            )
         progress(0.30, "Transcription complete (MLX)")
         detected_lang = result.get("language", language or "en")
 
@@ -390,16 +486,69 @@ def run(
         progress(0.85, "Skipping speaker diarization")
 
     segments = collapse_repeats(result["segments"])
+    return segments, detected_lang
+
+
+def run(
+    audio_path: str,
+    hf_token: Optional[str] = None,
+    model_size: str = "large-v3-turbo",
+    language: Optional[str] = None,
+    backend: str = "mlx",
+    num_speakers: Optional[int] = None,
+    min_speakers: Optional[int] = None,
+    max_speakers: Optional[int] = None,
+    identify_speakers: bool = True,
+    include_json: bool = True,
+    output_dir: str = "outputs",
+    initial_prompt: Optional[str] = None,
+    on_progress: Optional[Callable[[float, str], None]] = None,
+) -> tuple[str, Optional[str], str]:
+    """
+    Full pipeline: transcribe() → write outputs (.md, and .json if include_json).
+
+    on_progress(fraction: float, message: str) is called at each step.
+    Returns (markdown_path, json_path_or_None, markdown_text).
+    """
+    segments, detected_lang = transcribe(
+        audio_path,
+        hf_token=hf_token,
+        model_size=model_size,
+        language=language,
+        backend=backend,
+        num_speakers=num_speakers,
+        min_speakers=min_speakers,
+        max_speakers=max_speakers,
+        identify_speakers=identify_speakers,
+        initial_prompt=initial_prompt,
+        on_progress=on_progress,
+    )
+
+    def progress(frac: float, msg: str):
+        if on_progress:
+            on_progress(frac, msg)
+
+    output_path = Path(output_dir)
+    output_path.mkdir(exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    stem = Path(audio_path).stem
 
     # ── Step 5: Write outputs ─────────────────────────────────────────────────
     progress(0.95, "Writing outputs...")
-    md_text = build_markdown(segments, audio_path, detected_lang, identify_speakers)
+    # Markdown only: the JSON keeps Whisper's segments, with a speaker on each word.
+    # Japanese and Chinese words can't be rejoined with spaces.
+    md_segments = segments
+    if identify_speakers and detected_lang not in ("ja", "zh"):
+        md_segments = split_on_speaker_change(segments)
+    md_text = build_markdown(md_segments, audio_path, detected_lang, identify_speakers)
     md_path = output_path / f"{stem}_{timestamp}.md"
     md_path.write_text(md_text, encoding="utf-8")
 
     json_path = None
     if include_json:
-        json_data = build_json(segments, audio_path, detected_lang, identify_speakers)
+        # Words included: grader's "From a transcript file" uses them to time
+        # sentences and to catch a change of voice inside a segment.
+        json_data = build_json(segments, audio_path, detected_lang, identify_speakers, include_words=True)
         json_path = output_path / f"{stem}_{timestamp}.json"
         json_path.write_text(
             json.dumps(json_data, indent=2, ensure_ascii=False), encoding="utf-8"
