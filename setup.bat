@@ -39,9 +39,6 @@ echo Next steps:
 echo   1. Copy .env.example to .env and add your HuggingFace token:
 echo        copy .env.example .env
 echo.
-echo      For the web UI instead:
-echo        copy config.example.yaml config.yaml
-echo.
 echo   2. Get a free token at: https://huggingface.co/settings/tokens
 echo.
 echo   3. Accept model terms (one-time, click Agree on each page):

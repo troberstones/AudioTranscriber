@@ -24,6 +24,8 @@ if [ "$(uname -m)" = "arm64" ]; then
   pip install mlx-whisper
 fi
 
+./make_app.sh
+
 echo ""
 echo "==> Setup complete!"
 echo ""
@@ -31,14 +33,10 @@ echo "Next steps:"
 echo "  1. Copy .env.example to .env and add your HuggingFace token:"
 echo "       cp .env.example .env"
 echo ""
-echo "     For the web UI (./run_server.sh) instead:"
-echo "       cp config.example.yaml config.yaml"
-echo ""
 echo "  2. Get a free HF token at: https://huggingface.co/settings/tokens"
 echo ""
 echo "  3. Accept model terms (required, one-time):"
 echo "       https://huggingface.co/pyannote/speaker-diarization-3.1"
 echo "       https://huggingface.co/pyannote/segmentation-3.0"
 echo ""
-echo "  4. Start the app:"
-echo "       ./run.sh"
+echo "  4. Double-click AudioTranscriber.app (or drag it into Applications)."

@@ -1,9 +1,8 @@
 # Secrets
 .env
-config.yaml
 
-# Server runtime dirs
-uploads/
+# Built by make_app.sh
+*.app/
 
 # Python
 venv/

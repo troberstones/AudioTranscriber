@@ -2,7 +2,7 @@
 
 Transcribe and diarize audio and video recordings into speaker-labeled markdown using [WhisperX](https://github.com/m-bain/whisperX) and [pyannote.audio](https://github.com/pyannote/pyannote-audio).
 
-Supports a desktop GUI, a CLI for batch processing, and an optional web UI. Runs on macOS (Apple Silicon MLX or CPU) and Windows/Linux (CUDA or CPU).
+Supports a desktop GUI and a CLI for batch processing. Runs on macOS (Apple Silicon MLX or CPU) and Windows/Linux (CUDA or CPU).
 
 ## Features
 
@@ -52,16 +52,13 @@ HF_TOKEN=hf_your_token_here
 
 ## Usage
 
-### Desktop GUI
+### Desktop app
 
-```bash
-./run.sh        # macOS
-run.bat         # Windows
-```
+On macOS, double-click **AudioTranscriber.app** (drag it into Applications or the
+Dock if you like). `setup.sh` creates it; run `./make_app.sh` again if you move
+this folder. Errors are logged to `~/Library/Logs/AudioTranscriber.log`.
 
-On macOS you can also double-click `run.command` in Finder instead of using
-the terminal (first launch: right-click it, choose **Open**, then confirm —
-macOS blocks unsigned scripts on a plain double-click the first time).
+On Windows, double-click `run.bat`.
 
 Select an audio or video file, configure options, and click **Transcribe**. Drag a
 file in from Finder or Voice Memos, or use **Browse…**. Untick **Identify speakers**
@@ -103,16 +100,6 @@ no `speakers` key in the JSON:
 ```markdown
 `[00:00]` Hello everyone, thanks for joining the meeting today.
 ```
-
-### Web UI (optional)
-
-```bash
-cp config.example.yaml config.yaml   # first time only — then add your HF token
-./run_server.sh                      # macOS — serves on http://localhost:7860
-```
-
-Record in the browser, or drop in an audio or video file. Untick **Identify speakers**
-to transcribe only, which also lifts the `hf_token` requirement in `config.yaml`.
 
 ## Output
 
