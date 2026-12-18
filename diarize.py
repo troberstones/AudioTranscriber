@@ -10,6 +10,7 @@ import importlib
 import inspect
 import json
 import platform
+import re
 import shutil
 import sys
 from contextlib import contextmanager
@@ -135,6 +136,33 @@ def _carry_prompt():
         yield
     finally:
         module.DecodingOptions = original
+
+
+@contextmanager
+def _stream_mlx(on_line: Callable[[float, str], None]):
+    """
+    mlx_whisper returns only when the whole file is done, but in verbose mode it
+    prints each segment as its window finishes. Catch those lines:
+    on_line(end_seconds, "[mm:ss] text").
+    """
+    module = importlib.import_module("mlx_whisper.transcribe")
+
+    def capture(*args, **_kwargs):
+        match = re.match(r"\[([\d:.]+) --> ([\d:.]+)\](.*)", str(args[0]) if args else "")
+        if not match:
+            return  # other verbose chatter, e.g. language detection
+        start, end = (
+            sum(float(part) * 60 ** i for i, part in enumerate(reversed(t.split(":"))))
+            for t in match.group(1, 2)
+        )
+        if match.group(3).strip():
+            on_line(end, f"[{format_timestamp(start)}] {match.group(3).strip()}")
+
+    module.print = capture  # shadows the builtin inside that module only
+    try:
+        yield
+    finally:
+        del module.print
 
 
 def split_on_speaker_change(segments: list[dict], min_words: int = 2) -> list[dict]:
@@ -377,6 +405,7 @@ def transcribe(
     identify_speakers: bool = True,
     initial_prompt: Optional[str] = None,
     on_progress: Optional[Callable[[float, str], None]] = None,
+    on_text: Optional[Callable[[str], None]] = None,
 ) -> tuple[list[dict], str]:
     """
     Transcribe → align → diarize → assign speakers, writing nothing to disk.
@@ -389,7 +418,9 @@ def transcribe(
     skipped entirely — the output is a plain timestamped transcript, no hf_token is
     needed, and the slowest stage of the pipeline is avoided.
 
-    on_progress(fraction: float, message: str) is called at each step.
+    on_progress(fraction: float, message: str) is called at each step and as a
+    step advances. on_text(line) receives transcript lines, without speakers, as
+    soon as they exist.
     """
     if identify_speakers and not hf_token:
         raise ValueError(
@@ -400,6 +431,10 @@ def transcribe(
     def progress(frac: float, msg: str):
         if on_progress:
             on_progress(frac, msg)
+
+    def span(start: float, end: float, msg: str):
+        """A whisperx callback (0–100) mapped onto part of the overall bar."""
+        return lambda pct: progress(start + (end - start) * min(pct, 100) / 100, msg)
 
     whisper_device, pyannote_device = get_device()
 
@@ -414,11 +449,19 @@ def transcribe(
         import mlx_whisper
         repo = MLX_REPOS.get(model_size, MLX_REPOS["large-v3-turbo"])
         progress(0.05, "Loading Whisper model (MLX / Apple Silicon GPU)...")
-        with _carry_prompt():
+        total = max(len(audio) / 16000, 1)
+
+        def on_line(end: float, line: str):
+            progress(0.05 + 0.45 * min(end / total, 1), "Transcribing...")
+            if on_text:
+                on_text(line)
+
+        with _carry_prompt(), _stream_mlx(on_line):
             result = mlx_whisper.transcribe(
                 audio,
                 path_or_hf_repo=repo,
                 language=language,
+                verbose=True,  # prints segments as they finish; see _stream_mlx
                 # word_timestamps is required by hallucination_silence_threshold.
                 word_timestamps=True,
                 # Without VAD, Whisper loops or invents text over silence; breaking the
@@ -427,7 +470,7 @@ def transcribe(
                 hallucination_silence_threshold=2.0,
                 initial_prompt=initial_prompt,
             )
-        progress(0.30, "Transcription complete (MLX)")
+        progress(0.50, "Transcription complete")
         detected_lang = result.get("language", language or "en")
 
     else:  # faster-whisper
@@ -439,19 +482,26 @@ def transcribe(
             asr_options={"initial_prompt": initial_prompt, "condition_on_previous_text": False},
         )
         progress(0.10, f"Transcribing audio ({device_label})...")
-        result = model.transcribe(audio, batch_size=16 if whisper_device == "cuda" else 8)
+        result = model.transcribe(
+            audio, batch_size=16 if whisper_device == "cuda" else 8,
+            progress_callback=span(0.10, 0.50, f"Transcribing audio ({device_label})..."),
+        )
         _free(model)
-        progress(0.30, "Transcription complete")
+        progress(0.50, "Transcription complete")
+        if on_text:
+            for seg in result["segments"]:
+                on_text(f"[{format_timestamp(seg.get('start', 0))}] {seg.get('text', '').strip()}")
         detected_lang = result.get("language", language or "en")
 
     # ── Step 2: Align word timestamps ─────────────────────────────────────────
-    progress(0.40, "Aligning word timestamps...")
+    progress(0.50, "Aligning word timestamps...")
     align_model, metadata = whisperx.load_align_model(
         language_code=detected_lang, device="cpu"
     )
     result = whisperx.align(
         result["segments"], align_model, metadata, audio, "cpu",
         return_char_alignments=False,
+        progress_callback=span(0.50, 0.60, "Aligning word timestamps..."),
     )
     _free(align_model)
 
@@ -477,13 +527,16 @@ def transcribe(
             if max_speakers is not None:
                 diarize_kwargs["max_speakers"] = max_speakers
 
-        diarize_segments = diarize_model(audio, **diarize_kwargs)
+        diarize_segments = diarize_model(
+            audio, **diarize_kwargs,
+            progress_callback=span(0.60, 0.90, f"Running speaker diarization ({pyannote_device.upper()})..."),
+        )
         _free(diarize_model)
 
-        progress(0.85, "Assigning speaker labels...")
+        progress(0.90, "Assigning speaker labels...")
         result = assign_word_speakers(diarize_segments, result)
     else:
-        progress(0.85, "Skipping speaker diarization")
+        progress(0.90, "Skipping speaker diarization")
 
     segments = collapse_repeats(result["segments"])
     return segments, detected_lang
@@ -503,6 +556,7 @@ def run(
     output_dir: str = "outputs",
     initial_prompt: Optional[str] = None,
     on_progress: Optional[Callable[[float, str], None]] = None,
+    on_text: Optional[Callable[[str], None]] = None,
 ) -> tuple[str, Optional[str], str]:
     """
     Full pipeline: transcribe() → write outputs (.md, and .json if include_json).
@@ -522,6 +576,7 @@ def run(
         identify_speakers=identify_speakers,
         initial_prompt=initial_prompt,
         on_progress=on_progress,
+        on_text=on_text,
     )
 
     def progress(frac: float, msg: str):

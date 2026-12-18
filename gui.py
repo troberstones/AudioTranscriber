@@ -4,8 +4,10 @@ Lightweight Tkinter desktop UI. Runs the pipeline directly in a background
 thread (no web server), identical to the CLI tool.
 """
 
+import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -19,6 +21,31 @@ from tkinterdnd2 import DND_FILES, TkinterDnD
 
 ENV_FILE = Path(__file__).parent / ".env"
 load_dotenv(ENV_FILE)
+
+# Remembered between launches. Gitignored by the *.json rule.
+SETTINGS_FILE = Path(__file__).parent / "gui_settings.json"
+
+
+def load_settings() -> dict:
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_setting(key: str, value: str):
+    try:
+        SETTINGS_FILE.write_text(
+            json.dumps({**load_settings(), key: value}, indent=2), encoding="utf-8"
+        )
+    except OSError:
+        pass  # forgetting a folder shouldn't stop a transcription
+
+
+def existing_dir(path) -> str:
+    """The folder if it still exists (a drive may be unplugged), else ""."""
+    return path if path and Path(path).is_dir() else ""
 
 IS_MACOS   = sys.platform == "darwin"
 IS_WINDOWS = sys.platform == "win32"
@@ -49,6 +76,25 @@ LANGUAGES = [
 ]
 
 
+def plain_text(markdown: str) -> str:
+    """
+    The words of a transcript built by diarize.build_markdown, for pasting into
+    an AI: no title, metadata or timestamps. Speakers stay, as "NAME: words".
+    """
+    body = markdown.partition("\n## Transcript\n")[2]
+    out, speaker = [], ""
+    for line in body.splitlines():
+        heading = re.fullmatch(r"\*\*(.+?)\*\* `\[[\d:]+\]`", line)
+        if heading:
+            speaker = f"{heading[1]}: "
+            continue
+        line = re.sub(r"^`\[[\d:]+\]` ", "", line).strip()
+        if line:
+            out.append(speaker + line)
+            speaker = ""
+    return "\n".join(out)
+
+
 class WisperXApp:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -69,10 +115,11 @@ class WisperXApp:
         self.min_speakers  = tk.IntVar(value=2)
         self.max_speakers  = tk.IntVar(value=10)
         self.include_json  = tk.BooleanVar(value=True)
-        self.output_dir    = tk.StringVar(value="")
+        self.output_dir    = tk.StringVar(value=existing_dir(load_settings().get("output_dir")))
 
         self.result_md_path:   str | None = None
         self.result_json_path: str | None = None
+        self.result_text = ""
         self._queue: queue.Queue = queue.Queue()
 
         self._build_ui()
@@ -247,6 +294,8 @@ class WisperXApp:
         prog_frame.pack(fill=tk.X, padx=10, pady=(0, 4))
         self.progress = ttk.Progressbar(prog_frame, mode="determinate", maximum=100)
         self.progress.pack(fill=tk.X)
+        self.steps_var = tk.StringVar()
+        ttk.Label(prog_frame, textvariable=self.steps_var).pack(anchor=tk.W, pady=(4, 0))
         self.status_var = tk.StringVar(value="Ready")
         ttk.Label(prog_frame, textvariable=self.status_var, foreground="gray").pack(
             anchor=tk.W, pady=(2, 0)
@@ -269,6 +318,11 @@ class WisperXApp:
             command=self._open_md, state="disabled"
         )
         self.open_md_btn.pack(side=tk.LEFT, padx=(0, 4))
+        self.copy_btn = ttk.Button(
+            action_frame, text="Copy for AI",
+            command=self._copy_text, state="disabled"
+        )
+        self.copy_btn.pack(side=tk.RIGHT)
         self.open_json_btn = ttk.Button(
             action_frame, text="Open JSON",
             command=self._open_json, state="disabled"
@@ -336,6 +390,7 @@ class WisperXApp:
     def _browse_file(self):
         path = filedialog.askopenfilename(
             title="Select Audio / Video File",
+            initialdir=existing_dir(load_settings().get("input_dir")) or None,
             filetypes=[
                 ("Audio/Video", "*.m4a *.mp3 *.wav *.mp4 *.m4v *.mov *.mkv *.avi *.webm *.aac *.ogg *.flac *.wma"),
                 ("All files", "*.*"),
@@ -343,6 +398,7 @@ class WisperXApp:
         )
         if path:
             self.audio_file.set(path)
+            save_setting("input_dir", str(Path(path).parent))
 
     def _on_file_drop(self, event):
         paths = self.root.tk.splitlist(event.data)
@@ -350,15 +406,43 @@ class WisperXApp:
             self.audio_file.set(paths[0])
 
     def _browse_output(self):
-        path = filedialog.askdirectory(title="Select Output Folder")
+        path = filedialog.askdirectory(
+            title="Select Output Folder",
+            initialdir=existing_dir(self.output_dir.get().strip()) or None,
+        )
         if path:
             self.output_dir.set(path)
+            save_setting("output_dir", path)
 
     def _set_transcript(self, text: str):
         self.transcript.config(state="normal")
         self.transcript.delete("1.0", tk.END)
         self.transcript.insert("1.0", text)
         self.transcript.config(state="disabled")
+
+    def _append_transcript(self, text: str):
+        at_end = self.transcript.yview()[1] >= 0.999  # don't yank a reader back down
+        self.transcript.config(state="normal")
+        self.transcript.insert(tk.END, text)
+        self.transcript.config(state="disabled")
+        if at_end:
+            self.transcript.see(tk.END)
+
+    def _show_steps(self, frac: float):
+        marks, current = [], True
+        for name, done_at in self.steps:
+            if frac >= done_at:
+                marks.append(f"✓ {name}")
+            else:
+                marks.append(f"{'▶' if current else '○'} {name}")
+                current = False
+        self.steps_var.set("    ".join(marks))
+
+    def _copy_text(self):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.result_text)
+        self.root.update()  # hand it to the system now
+        self.status_var.set("Copied the words, without timestamps or details.")
 
     def _open_md(self):
         if self.result_md_path:
@@ -397,6 +481,7 @@ class WisperXApp:
         # Reset UI state
         self.run_btn.config(state="disabled")
         self.open_md_btn.config(state="disabled")
+        self.copy_btn.config(state="disabled")
         self.open_json_btn.config(state="disabled")
         self.open_folder_btn.config(state="disabled")
         self.progress["value"] = 0
@@ -405,6 +490,8 @@ class WisperXApp:
         self.result_json_path = None
         self._set_transcript("")
 
+        # Also remembers a folder typed by hand, or a cleared field.
+        save_setting("output_dir", self.output_dir.get().strip())
         output_dir = self.output_dir.get().strip() or str(Path(audio).parent)
 
         # Speaker counts only mean anything when diarizing.
@@ -422,8 +509,18 @@ class WisperXApp:
 
         q = self._queue
 
+        # (name, fraction of the progress bar at which the step is over)
+        self.steps = [("Read audio", 0.05), ("Transcribe", 0.50), ("Time words", 0.60)]
+        if identify_speakers:
+            self.steps.append(("Identify speakers", 0.95))
+        self.steps.append(("Save", 1.0))
+        self._show_steps(0)
+
         def on_progress(frac: float, msg: str):
             q.put(("progress", frac, msg))
+
+        def on_text(line: str):
+            q.put(("text", line))
 
         # Read every Tk variable here, on the main thread — the worker must not
         # touch Tk at all, it only ever puts to the queue.
@@ -447,6 +544,7 @@ class WisperXApp:
                     include_json=include_json,
                     output_dir=output_dir,
                     on_progress=on_progress,
+                    on_text=on_text,
                     **speaker_kwargs,
                 )
                 q.put(("done", md_path, json_path, md_text))
@@ -466,6 +564,10 @@ class WisperXApp:
                     _, frac, msg = item
                     self.progress["value"] = int(frac * 100)
                     self.status_var.set(msg)
+                    self._show_steps(frac)
+
+                elif kind == "text":
+                    self._append_transcript(item[1] + "\n")
 
                 elif kind == "done":
                     _, md_path, json_path, md_text = item
@@ -474,6 +576,8 @@ class WisperXApp:
                     self.progress["value"] = 100
                     self.status_var.set("Complete!")
                     self._set_transcript(md_text)
+                    self.result_text = plain_text(md_text)
+                    self.copy_btn.config(state="normal" if self.result_text else "disabled")
                     self.run_btn.config(state="normal")
                     self.open_md_btn.config(state="normal")
                     self.open_folder_btn.config(state="normal")

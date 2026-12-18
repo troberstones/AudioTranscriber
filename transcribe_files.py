@@ -215,7 +215,12 @@ def main():
 
         start = time.time()
         try:
+            seen = set()
+
             def on_progress(frac, msg):
+                if msg in seen:
+                    return
+                seen.add(msg)
                 info(f"[{int(frac*100):3d}%] {msg}")
 
             md_path, json_path, _ = diarize.run(

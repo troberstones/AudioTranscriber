@@ -58,6 +58,11 @@ On macOS, open **AudioTranscriber** from Applications, Spotlight or the Dock.
 the code from this folder, so keep the folder. Errors are logged to
 `~/Library/Logs/AudioTranscriber.log`.
 
+**Copy for AI** puts the transcript on the clipboard without timestamps or other
+details, ready to paste into an assistant for a summary.
+
+The app remembers your output folder and the folder you last browsed for a recording.
+
 The HuggingFace token is under **Settings → HuggingFace Token…** in the menu bar.
 
 On Windows, double-click `run.bat`.

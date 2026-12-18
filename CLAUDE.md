@@ -43,7 +43,7 @@ diarize.run()          ← single entry point for the full pipeline
 4. **Assign speakers** — `assign_word_speakers`
 5. **Write outputs** — `build_markdown()` + `build_json()` → `{stem}_{YYYYMMDD_HHMMSS}.md/.json`
 
-The `on_progress(frac: float, msg: str)` callback is the only communication channel from the pipeline back to any front-end. The front-ends implement it differently (queue, print).
+The `on_progress(frac: float, msg: str)` callback and `on_text(line: str)` (live transcript lines, used by the GUI) are the only communication channels from the pipeline back to any front-end. The front-ends implement it differently (queue, print).
 
 ### Device handling
 
