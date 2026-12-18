@@ -47,16 +47,18 @@ HF_TOKEN=hf_your_token_here
 ```
 
 **One-time model approval** — visit each link and click Agree:
-- https://huggingface.co/pyannote/speaker-diarization-3.1
-- https://huggingface.co/pyannote/segmentation-3.0
+- https://huggingface.co/pyannote/speaker-diarization-community-1
 
 ## Usage
 
 ### Desktop app
 
-On macOS, double-click **AudioTranscriber.app** (drag it into Applications or the
-Dock if you like). `setup.sh` creates it; run `./make_app.sh` again if you move
-this folder. Errors are logged to `~/Library/Logs/AudioTranscriber.log`.
+On macOS, open **AudioTranscriber** from Applications, Spotlight or the Dock.
+`setup.sh` installs it; run `./make_app.sh` again if you move this folder. It runs
+the code from this folder, so keep the folder. Errors are logged to
+`~/Library/Logs/AudioTranscriber.log`.
+
+The HuggingFace token is under **Settings → HuggingFace Token…** in the menu bar.
 
 On Windows, double-click `run.bat`.
 

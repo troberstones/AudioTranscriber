@@ -56,8 +56,7 @@ cat <<'NEXT'
 
   1. config.yaml (cp config.example.yaml config.yaml):
        hf_token     — https://huggingface.co/settings/tokens, after accepting
-                      https://huggingface.co/pyannote/speaker-diarization-3.1
-                      https://huggingface.co/pyannote/segmentation-3.0
+                      https://huggingface.co/pyannote/speaker-diarization-community-1
        grader.url   — https://127.0.0.1:<PORT> on the grader VM (verify_tls: false
                       is allowed for 127.0.0.1 only)
        grader.worker_token — on the grader host: npm run worker -- add <name>

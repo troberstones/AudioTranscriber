@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 # Desktop GUI (primary)
-open AudioTranscriber.app   # macOS; built by ./make_app.sh
+open -a AudioTranscriber    # macOS; installed by ./make_app.sh
 ./run.sh                    # macOS, with output in the terminal
 run.bat                     # Windows
 

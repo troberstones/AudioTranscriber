@@ -14,10 +14,11 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 import torch
-from dotenv import load_dotenv
+from dotenv import load_dotenv, set_key
 from tkinterdnd2 import DND_FILES, TkinterDnD
 
-load_dotenv(Path(__file__).parent / ".env")
+ENV_FILE = Path(__file__).parent / ".env"
+load_dotenv(ENV_FILE)
 
 IS_MACOS   = sys.platform == "darwin"
 IS_WINDOWS = sys.platform == "win32"
@@ -80,6 +81,14 @@ class WisperXApp:
     # ── UI construction ───────────────────────────────────────────────────────
 
     def _build_ui(self):
+        menubar = tk.Menu(self.root)
+        settings_menu = tk.Menu(menubar, tearoff=False)
+        settings_menu.add_command(label="HuggingFace Token…", command=self._token_dialog)
+        menubar.add_cascade(label="Settings", menu=settings_menu)
+        self.root.config(menu=menubar)
+        if IS_MACOS:  # also the standard Preferences item (⌘,)
+            self.root.createcommand("tk::mac::ShowPreferences", self._token_dialog)
+
         pad = {"padx": 10, "pady": 5}
         main = ttk.Frame(self.root, padding=10)
         main.pack(fill=tk.BOTH, expand=True)
@@ -102,16 +111,6 @@ class WisperXApp:
         # ── Settings ──────────────────────────────────────────────────────────
         settings_lf = ttk.LabelFrame(main, text="Settings", padding=6)
         settings_lf.pack(fill=tk.X, **pad)
-
-        # HF Token
-        tok_row = ttk.Frame(settings_lf)
-        tok_row.pack(fill=tk.X, pady=2)
-        ttk.Label(tok_row, text="HF Token:", width=12, anchor=tk.W).pack(side=tk.LEFT)
-        self.tok_entry = ttk.Entry(tok_row, textvariable=self.hf_token, show="•")
-        self.tok_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        ttk.Button(tok_row, text="👁", width=3, command=self._toggle_token_vis).pack(
-            side=tk.LEFT, padx=(4, 0)
-        )
 
         # Backend
         be_row = ttk.Frame(settings_lf)
@@ -283,9 +282,42 @@ class WisperXApp:
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
-    def _toggle_token_vis(self):
-        current = self.tok_entry.cget("show")
-        self.tok_entry.config(show="" if current == "•" else "•")
+    def _token_dialog(self):
+        """Edit the HuggingFace token; Save keeps it in .env."""
+        win = tk.Toplevel(self.root)
+        win.title("HuggingFace Token")
+        win.transient(self.root)
+        win.resizable(False, False)
+        body = ttk.Frame(win, padding=14)
+        body.pack()
+        ttk.Label(body, text="Needed only to identify speakers.").pack(anchor=tk.W)
+
+        value = tk.StringVar(value=self.hf_token.get())
+        entry = ttk.Entry(body, textvariable=value, show="•", width=46)
+        entry.pack(fill=tk.X, pady=8)
+
+        def save(_event=None):
+            token = value.get().strip()
+            try:
+                set_key(ENV_FILE, "HF_TOKEN", token)
+            except OSError as exc:
+                messagebox.showerror("Could Not Save", str(exc), parent=win)
+                return
+            self.hf_token.set(token)
+            win.destroy()
+
+        row = ttk.Frame(body)
+        row.pack(fill=tk.X)
+        ttk.Button(
+            row, text="Get a token…",
+            command=lambda: open_path("https://huggingface.co/settings/tokens"),
+        ).pack(side=tk.LEFT)
+        ttk.Button(row, text="Save", command=save).pack(side=tk.RIGHT)
+        ttk.Button(row, text="Cancel", command=win.destroy).pack(side=tk.RIGHT, padx=(0, 6))
+        win.bind("<Return>", save)
+        win.bind("<Escape>", lambda _event: win.destroy())
+        entry.focus_set()
+        win.grab_set()
 
     def _toggle_diarize(self):
         if self.identify_speakers.get():
@@ -354,13 +386,12 @@ class WisperXApp:
         identify_speakers = self.identify_speakers.get()
         token = self.hf_token.get().strip()
         if identify_speakers and not token:
-            messagebox.showerror(
-                "Missing Token",
-                "A HuggingFace token is required for speaker diarization.\n"
-                "Get one free at huggingface.co/settings/tokens\n\n"
-                "Paste it in the HF Token field, add HF_TOKEN to your .env file, "
-                "or untick “Identify speakers” to transcribe without it."
+            messagebox.showinfo(
+                "Token Needed",
+                "Identifying speakers needs a HuggingFace token.\n"
+                "Enter it in the next window, or untick “Identify speakers”.",
             )
+            self._token_dialog()
             return
 
         # Reset UI state
@@ -466,5 +497,8 @@ class WisperXApp:
 
 if __name__ == "__main__":
     root = TkinterDnD.Tk()
+    # Without this the Dock shows Python's icon while the app is running.
+    icon = tk.PhotoImage(file=str(Path(__file__).parent / "assets" / "icon.png"))
+    root.iconphoto(True, icon)
     app = WisperXApp(root)
     root.mainloop()
